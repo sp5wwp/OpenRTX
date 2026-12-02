@@ -114,12 +114,25 @@ void tetraStatus_onEvent(void *user, const struct tetra_event *ev)
     if (ev->type == TETRA_EV_TRAFFIC)
         tetraSpeech_traffic(&ev->u.traffic);
 
+    const bool dmo = ev->mode == TETRA_MODE_DMO;
     pthread_mutex_lock(&statusMutex);
     switch (ev->type) {
         case TETRA_EV_SYNC:
+            /* Not the other mode's receiver giving up */
+            if (!ev->u.sync.locked && status.dmo != dmo)
+                break;
             status.sync = ev->u.sync.locked;
-            if (!status.sync)
-                status.call = false;
+            status.dmo = status.sync && dmo;
+            status.relay = 0;
+            status.dmoMni = 0;
+            status.talker = 0;
+            status.call = false;
+            break;
+
+        case TETRA_EV_PRESENCE:
+            status.relay = ev->u.presence.comm;
+            status.relayAddr = ev->u.presence.relay_addr;
+            status.dmoMni = ev->u.presence.mni;
             break;
 
         case TETRA_EV_CELL: {
@@ -138,6 +151,11 @@ void tetraStatus_onEvent(void *user, const struct tetra_event *ev)
         }
 
         case TETRA_EV_CALL:
+            if (dmo) {
+                status.relay = ev->u.call.comm;
+                status.relayAddr = ev->u.call.relay_addr;
+                status.dmoMni = ev->u.call.mni;
+            }
             onCall(&ev->u.call);
             break;
 
@@ -173,7 +191,8 @@ void tetraStatus_reset(void)
 void tetraStatus_lostSync(bool overrun)
 {
     pthread_mutex_lock(&statusMutex);
-    status.sync = false;
+    if (!status.dmo || overrun)
+        status.sync = status.dmo = false;
     status.resyncs++;
     if (overrun)
         status.overruns++;

@@ -17,6 +17,7 @@
  *
  *   ping                 "pong"
  *   s                    status line (see status())
+ *   dm                   TETRA direct mode status (see dmoStatus())
  *   a <ms>               send the status every <ms> (0: off)
  *   f <hz>               set the RX/TX frequency
  *   m fm|m17|t           set the operating mode
@@ -145,6 +146,30 @@ static void status(void)
     baseband_dump_send_text(text, n);
 }
 
+#ifdef CONFIG_TETRA
+/**
+ * Direct mode: lock, bursts demodulated (noise included) and clear ones,
+ * relay type and address, talker and called party, speech frames and bad
+ * ones, longest processing of a 30 ms block (ms), overruns.
+ */
+static void dmoStatus(void)
+{
+    struct tetraDiag dg;
+    struct tetraStatus ts;
+    uint32_t frames, bad, otherTs;
+    tetra_getDiag(&dg);
+    tetra_getStatus(&ts);
+    tetraSpeech_stats(&frames, &bad, &otherTs);
+    reply("dm lk=%d sync=%d dmo=%d e=%u cfo=%d n=%lu ok=%lu via=%u-%u call=%d "
+          "talker=%lu dst=%lu fr=%lu bad=%lu up=%lu ov=%u tmo=%d",
+          dg.dmoLocked, ts.sync, ts.dmo, dg.phaseErr, dg.carrierHz,
+          (unsigned long)dg.dmoBursts, (unsigned long)dg.dmoGood, ts.relay,
+          ts.relayAddr, ts.call, (unsigned long)ts.talker,
+          (unsigned long)ts.callDst, (unsigned long)frames, (unsigned long)bad,
+          (unsigned long)dg.updateMax, ts.overruns, dg.locked);
+}
+#endif
+
 static const struct {
     const char *name;
     uint32_t key;
@@ -224,6 +249,10 @@ static void execute(char *cmd)
         reply("pong");
     } else if (!strcmp(argv[0], "s")) {
         status();
+#ifdef CONFIG_TETRA
+    } else if (!strcmp(argv[0], "dm")) {
+        dmoStatus();
+#endif
     } else if (!strcmp(argv[0], "a") && argc == 2) {
         autoMs = strtoul(argv[1], NULL, 0);
         autoNext = k_uptime_get();

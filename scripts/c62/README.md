@@ -168,6 +168,14 @@ and decodes it on the radio with
 [libtetra](https://github.com/sp5wwp/libtetra). It is receive only: PTT does
 nothing. Tune to the base station's downlink frequency as usual.
 
+TETRA direct mode (DMO) is received too, and recognised by itself: both
+receivers run until one of them decodes, and the radio changes over about
+two seconds after the signal does. Direct calls and calls through a type 1
+repeater or a gateway are shown with the repeater's or gateway's address.
+DMO comes in single bursts, each from a radio with its own timing and
+frequency; `openrtx/src/protocols/TETRA/TetraBurst.c` demodulates them one
+by one. `tests/platform/c62_dmo_host.c` runs it on a capture.
+
 The main screen shows:
 
 | State | Line 1 | Line 2 | Rest |
@@ -230,6 +238,7 @@ python3 OpenRTX/scripts/c62_remote.py -p /dev/ttyUSB0 --watch 1000
 |---|---|
 | `ping` | Replies `pong` |
 | `s` | Status: mode, frequency, RSSI and, in T mode, the TETRA figures below |
+| `dm` | TETRA direct mode status |
 | `a <ms>` | Send the status every `<ms>` (0: off) |
 | `f <hz>` / `m fm\|m17\|t` | Set the frequency / mode |
 | `k <key> [l]` | Press a key (`l`: long press): `0`-`9 star hash enter esc up down left right moni f1` |

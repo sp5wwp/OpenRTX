@@ -64,6 +64,9 @@ extern "C" {
     { 0.007f, -0.004f, 0.036f, -0.185f, 1.149f, -0.187f, 0.033f, -0.001f, 0.0f }
 /* clang-format on */
 
+/* TETRA direct mode: radians per unit of audio integrated over a symbol */
+#define CONFIG_TETRA_BURST_GAIN 1.9e-5f
+
 /* Microphone audio input, set for C62_ADC_MIC_GAIN_D below */
 #define CONFIG_MIC_GAIN 13
 

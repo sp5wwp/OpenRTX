@@ -67,7 +67,7 @@ set(C62_BASEBAND_DUMP_FORMAT 1 CACHE STRING
 option(C62_BASEBAND_DUMP_BURST
        "Fill 1 MiB of PSRAM, send it, repeat (gapless at any baud rate)" ON)
 option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
-# C62_TETRA: TETRA TMO downlink receive mode ("T" under key 5), decoded with
+# C62_TETRA: TETRA TMO downlink and DMO receive mode ("T" under key 5), decoded with
 #   libtetra, which west fetches to modules/lib/libtetra.
 option(C62_TETRA "TETRA receive mode" ON)
 # C62_TETRA_IF_DC_FILTER: keep the BK4819 RX IF DC filter on in T mode (the
@@ -125,6 +125,7 @@ if(C62_TETRA)
     $<TARGET_PROPERTY:zephyr_interface,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>)
   target_link_libraries(app PRIVATE tetra)
   target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraBurst.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraDemod.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraStatus.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_TETRA.cpp)

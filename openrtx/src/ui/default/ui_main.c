@@ -85,6 +85,19 @@ static bool _ui_tetraCallShown(const struct tetraStatus *ts)
 }
 
 /**
+ * TETRA direct mode: how the channel is relayed, and the network.
+ */
+static void _ui_formatDmo(char *buf, size_t len, const struct tetraStatus *ts)
+{
+    static const char *const relays[] = { "Direct", "Repeater", "Gateway",
+                                          "Rep/Gate" };
+    if (ts->relay == 0)
+        snprintf(buf, len, "DMO %s", relays[0]);
+    else
+        snprintf(buf, len, "%s %u", relays[ts->relay & 3], ts->relayAddr);
+}
+
+/**
  * TETRA cell or call information, from line 1 to line 4 during a call,
  * on line 2 otherwise.
  */
@@ -110,8 +123,17 @@ static void _ui_drawTetraInfo(void)
                             1);
 
         // Cell, without a symbol: the text is too wide to go beside one
-        snprintf(a, sizeof(a), "%u-%u LA %u", ts.mcc, ts.mnc, ts.la);
-        snprintf(b, sizeof(b), "%u-%u", ts.mcc, ts.mnc);
+        if (ts.dmo) {
+            _ui_formatDmo(b, sizeof(b), &ts);
+            snprintf(a, sizeof(a), "%.16s %u-%u", b,
+                     (unsigned)(ts.dmoMni >> 14),
+                     (unsigned)(ts.dmoMni & 0x3fff));
+            if (ts.dmoMni == 0)
+                memcpy(a, b, sizeof(a));
+        } else {
+            snprintf(a, sizeof(a), "%u-%u LA %u", ts.mcc, ts.mnc, ts.la);
+            snprintf(b, sizeof(b), "%u-%u", ts.mcc, ts.mnc);
+        }
         const char *cell[] = { a, b };
         _ui_printFit(layout.line3_pos, layout.line3_font, pad, cell, 2);
 
@@ -134,6 +156,14 @@ static void _ui_drawTetraInfo(void)
     if (!ts.sync) {
         const char *searching[] = { "T searching" };
         _ui_printFit(layout.line2_pos, layout.line2_font, pad, searching, 1);
+        return;
+    }
+
+    if (ts.dmo) {
+        _ui_formatDmo(b, sizeof(b), &ts);
+        snprintf(a, sizeof(a), "T %.16s", b);
+        const char *channel[] = { a, b };
+        _ui_printFit(layout.line2_pos, layout.line2_font, pad, channel, 2);
         return;
     }
 

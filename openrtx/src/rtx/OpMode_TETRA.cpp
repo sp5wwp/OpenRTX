@@ -13,6 +13,7 @@
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
+#include "protocols/TETRA/TetraBurst.h"
 #include "protocols/TETRA/TetraDemod.h"
 #include "protocols/TETRA/TetraSpeech.h"
 #include "protocols/TETRA/TetraStatus.h"
@@ -29,9 +30,28 @@
 
 /* Large state: static, there is only one TETRA mode */
 static int16_t baseband[2 * HALF_SAMPLES];
-static int8_t soft[HALF_SAMPLES * 3 / 4 + 8];
+static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)];
 static struct tetraDemod demod;
 static struct tetra_tmo_rx tmo;
+static struct tetraBurst burst;
+static struct tetra_dmo_rx dmo;
+
+#ifndef CONFIG_TETRA_BURST_GAIN
+#define CONFIG_TETRA_BURST_GAIN 1.9e-5f
+#endif
+
+/*
+ * Trunked (TMO) and direct mode (DMO) are told apart by what decodes: both
+ * receivers run until one of them is locked, then only that one does.
+ * libtetra tells the two signals apart by their system code. Once nothing
+ * has passed its CRC for this long, the other receiver runs again too: the
+ * channel may have changed over.
+ */
+#define MODE_HOLD_MS 2000
+static long long tmoLastCrc, dmoLastCrc;
+static uint32_t dmoCrc;
+static bool tmoRuns, dmoRuns;
+static volatile uint32_t updateMax; /* Longest processing of a block, ms */
 
 /* Diagnostics and remote control (see TetraStatus.h) */
 static uint32_t crcBase; /* CRC passes of earlier tmo contexts */
@@ -201,21 +221,45 @@ OpMode_TETRA::~OpMode_TETRA()
     disable();
 }
 
-void OpMode_TETRA::reset()
+void OpMode_TETRA::initDemod()
 {
-    settle = SETTLE_SAMPLES;
     tetraDemod_init(&demod);
 #ifdef CONFIG_TETRA_EQ_INIT
     static const float eqInit[TETRA_DEMOD_EQ_TAPS] = CONFIG_TETRA_EQ_INIT;
     if (eqSeed)
         tetraDemod_setEqualizer(&demod, eqInit);
 #endif
-
     demodJumps = 0;
+}
+
+void OpMode_TETRA::reset()
+{
+    settle = SETTLE_SAMPLES;
+    initDemod();
+    tmoRuns = dmoRuns = true;
+    resetDmo();
     resync(false);
     crcBase = 0;
     lastCrc = 0;
     tetraStatus_reset();
+}
+
+void OpMode_TETRA::resetDmo()
+{
+#ifdef CONFIG_TETRA_EQ_INIT
+    static const float eqInit[TETRA_BURST_EQ_TAPS] = CONFIG_TETRA_EQ_INIT;
+    tetraBurst_init(&burst, CONFIG_TETRA_BURST_GAIN, eqSeed ? eqInit : NULL);
+#else
+    tetraBurst_init(&burst, CONFIG_TETRA_BURST_GAIN, NULL);
+#endif
+
+    struct tetra_rx_config cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.cb = tetraStatus_onEvent;
+    cfg.promiscuous = true;
+    tetra_dmo_init(&dmo, &cfg);
+    dmoCrc = 0;
+    dmoLastCrc = getTick() - MODE_HOLD_MS;
 }
 
 /*
@@ -232,6 +276,7 @@ void OpMode_TETRA::resync(bool overrun)
     cfg.cb = tetraStatus_onEvent;
     cfg.promiscuous = true;
     tetra_tmo_init(&tmo, &cfg);
+    tmoLastCrc = getTick() - MODE_HOLD_MS;
     tetraStatus_lostSync(overrun);
 }
 
@@ -289,6 +334,37 @@ void OpMode_TETRA::stopSampling()
     basebandPath = -1;
 }
 
+/*
+ * Trunked mode: continuous downlink.
+ */
+void OpMode_TETRA::receiveTmo(const int16_t *samples, size_t len)
+{
+    size_t n = tetraDemod_process(&demod, samples, len, soft);
+
+    /* The demodulator followed a timing jump or re-acquired: resync too */
+    uint32_t jumps = tetraDemod_reacquisitions(&demod);
+    if (jumps != demodJumps) {
+        demodJumps = jumps;
+        resync(false);
+    }
+
+    tetra_tmo_push_soft(&tmo, soft, n);
+
+    /* Blocks decode: the demodulator keeps its lock */
+    uint32_t crc = crcBase + tetra_tmo_crc_ok(&tmo);
+    if (crc != lastCrc) {
+        lastCrc = crc;
+        tmoLastCrc = getTick();
+        tetraDemod_signalOk(&demod);
+#ifdef CONFIG_TETRA_AFC
+        lastCrcTick = tmoLastCrc;
+#endif
+    }
+#ifdef CONFIG_TETRA_AFC
+    afcUpdate();
+#endif
+}
+
 void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
 {
     switch (rtx->opStatus) {
@@ -335,9 +411,10 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
      */
     dataBlock_t block = inputStream_getData(basebandId);
     if (block.data == NULL) {
-        if (dataErrors++ == 0)
+        if (dataErrors++ == 0) {
             resync(true);
-        else
+            resetDmo();
+        } else
             sleepFor(0, 10);
         return;
     }
@@ -353,32 +430,49 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         return;
     }
 
-    size_t n = tetraDemod_process(&demod, block.data, block.len, soft);
+    long long now = getTick();
+    bool runTmo = !tetra_dmo_locked(&dmo) || now - dmoLastCrc >= MODE_HOLD_MS;
+    bool runDmo = !tetra_tmo_locked(&tmo) || now - tmoLastCrc >= MODE_HOLD_MS;
 
-    /* The demodulator followed a timing jump or re-acquired: resync too */
-    uint32_t jumps = tetraDemod_reacquisitions(&demod);
-    if (jumps != demodJumps) {
-        demodJumps = jumps;
+    if (runTmo) {
+        receiveTmo(block.data, block.len);
+    } else if (tmoRuns) {
+        /* Its samples stop here: nothing it knows will hold */
+        initDemod();
         resync(false);
     }
+    tmoRuns = runTmo;
 
-    tetra_tmo_push_soft(&tmo, soft, n);
-
-    /* Blocks decode: the demodulator keeps its lock */
-    uint32_t crc = crcBase + tetra_tmo_crc_ok(&tmo);
-    if (crc != lastCrc) {
-        lastCrc = crc;
-        tetraDemod_signalOk(&demod);
-#ifdef CONFIG_TETRA_AFC
-        lastCrcTick = getTick();
-#endif
+    if (runDmo) {
+        size_t n = tetraBurst_process(&burst, block.data, block.len, soft);
+        tetra_dmo_push_soft(&dmo, soft, n);
+        if (tetra_dmo_crc_ok(&dmo) != dmoCrc) {
+            dmoCrc = tetra_dmo_crc_ok(&dmo);
+            dmoLastCrc = now;
+        }
+    } else if (dmoRuns) {
+        resetDmo();
     }
-#ifdef CONFIG_TETRA_AFC
-    afcUpdate();
-#endif
+    dmoRuns = runDmo;
 
-    tetraStatus_setDemod(tetraDemod_phaseError(&demod),
-                         tetraDemod_carrierOffset(&demod));
+    uint32_t took = (uint32_t)(getTick() - now);
+    if (took > updateMax)
+        updateMax = took;
+
+    if (tetra_dmo_locked(&dmo)) {
+#ifdef CONFIG_TETRA_AFC
+        /* The stored correction (the radio's own) stays in DMO */
+        lastCrcTick = now;
+        afcSum = 0;
+        afcCount = 0;
+        afcStart = now;
+#endif
+        tetraStatus_setDemod(tetraBurst_phaseError(&burst),
+                             tetraBurst_carrierOffset(&burst));
+    } else {
+        tetraStatus_setDemod(tetraDemod_phaseError(&demod),
+                             tetraDemod_carrierOffset(&demod));
+    }
 
     if (tetraStatus_sync())
         platform_ledOn(GREEN);
@@ -397,6 +491,14 @@ void tetra_getDiag(struct tetraDiag *out)
     out->phaseErr = tetraDemod_phaseError(&demod);
     out->carrierHz = tetraDemod_carrierOffset(&demod);
     out->clockPpm = tetraDemod_clockOffset(&demod);
+    out->dmoLocked = tetra_dmo_locked(&dmo);
+    out->dmoBursts = burst.bursts;
+    out->dmoGood = burst.goodBursts;
+    if (out->dmoLocked) {
+        out->phaseErr = tetraBurst_phaseError(&burst);
+        out->carrierHz = tetraBurst_carrierOffset(&burst);
+    }
+    out->updateMax = updateMax;
     out->eqSeed = eqSeed;
     memcpy(out->eq, demod.eq, sizeof(out->eq));
 }

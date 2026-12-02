@@ -41,6 +41,9 @@ public:
 
 private:
     void reset();
+    void initDemod();
+    void resetDmo();
+    void receiveTmo(const int16_t *samples, size_t len);
     void resync(bool overrun);
     void startSampling();
     void stopSampling();
