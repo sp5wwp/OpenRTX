@@ -107,7 +107,7 @@ manifest:
     # TETRA receiver library, for the C62 TETRA mode
     - name: libtetra
       remote: sp5wwp
-      revision: f6b9afffc69d892b49dd937e777639dbef72c701
+      revision: 34944fd5f10e47710aa4bd347846e28c36464b42
       path: modules/lib/libtetra
       groups:
         - csk6

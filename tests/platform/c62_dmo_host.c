@@ -54,7 +54,9 @@ static void onEvent(void *user, const struct tetra_event *ev)
         return;
     }
     nCalls += ev->type == TETRA_EV_CALL;
-    nSds += ev->type == TETRA_EV_SDS;
+    /* Whole ones only */
+    nSds += ev->type == TETRA_EV_SDS && ev->u.sds.complete
+         && (!ev->u.sds.has_fcs || ev->u.sds.fcs_ok);
     nPresence += ev->type == TETRA_EV_PRESENCE;
     nLocks += ev->type == TETRA_EV_SYNC && ev->u.sync.locked;
     if (verbose && ev->type == TETRA_EV_CALL)
