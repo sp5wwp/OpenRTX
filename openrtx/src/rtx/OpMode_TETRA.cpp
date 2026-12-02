@@ -449,6 +449,7 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         if (tetra_dmo_crc_ok(&dmo) != dmoCrc) {
             dmoCrc = tetra_dmo_crc_ok(&dmo);
             dmoLastCrc = now;
+            tetraBurst_signalOk(&burst);
         }
     } else if (dmoRuns) {
         resetDmo();

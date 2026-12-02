@@ -99,11 +99,16 @@ int main(int argc, char **argv)
 
     static int16_t buf[HALF_SAMPLES];
     static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)];
+    uint32_t crc = 0;
     size_t n, total = 0, bits = 0, most = 0;
     while ((n = fread(buf, 2, HALF_SAMPLES, f)) > 0) {
         size_t k = tetraBurst_process(&demod, buf, n, soft);
         most = k > most ? k : most;
         tetra_dmo_push_soft(&dmo, soft, k);
+        if (tetra_dmo_crc_ok(&dmo) != crc) {
+            crc = tetra_dmo_crc_ok(&dmo);
+            tetraBurst_signalOk(&demod);
+        }
         total += n;
         bits += k;
     }

@@ -23,21 +23,32 @@
 /*
  * Detection thresholds, part of the sum's maximum. Noise alone exceeds 0.2
  * once or twice a second (and is then decoded as noise). Weaker bursts are
- * found where they are due: a whole number of slots after a clear burst.
+ * found where they are due: a whole number of slots after a clear burst, or
+ * after one that decoded. The position found for a weak burst is off by many
+ * symbols, so the due window is wide.
  */
 #define POWER(x) ((uint32_t)((x) * (x) * (127.0f * LEN) * (127.0f * LEN)))
-#define DETECT_POW POWER(0.20f)
-#define DUE_POW POWER(0.14f)
-#define CLEAR_POW POWER(0.30f)
+#define DET 0.20f
+#define DETECT_POW POWER(DET)
+#define DUE 0.10f
+#define DUE_POW POWER(DUE)
+#define CLR 0.30f
+#define CLEAR_POW POWER(CLR)
 #define SLOT (255 * SPS)
-#define DUE_WINDOW (2 * SPS)  /* Samples either side */
-#define DUE_LAST (72u * SLOT) /* How long: a multiframe */
+#define DUE_WINDOW (DUE_SYM * SPS) /* Samples either side */
+#define DUE_LAST (72u * SLOT)      /* How long: a multiframe */
+#define DUE_LAST_OK (288u * SLOT)  /* After a block decoded: 4 s */
+#define DUE_SYM 16
 /* Bursts are a slot (255 symbols) apart at least, with some tolerance */
 #define SPACING (245 * SPS)
 /* When to judge a candidate: the peak of a burst in the next slot is seen */
 #define HOLD (260 * SPS)
-/* Symbols also put out before and after the burst: position errors */
-#define MARGIN 6
+/*
+ * Symbols also put out before and after the burst: the peak of a weak one is
+ * found many symbols from its end. Its neighbours in time, the guard time or
+ * another burst, do no harm there.
+ */
+#define MARGIN 28
 /* Symbols of the burst with the neighbours that the equalizer needs */
 #define BLOCK (LEN + 2 * MARGIN)
 #define RAW (BLOCK + 2 * EQ_HALF)
@@ -191,7 +202,10 @@ static size_t demodulate(struct tetraBurst *b, int8_t *soft)
      * half a symbol: the bits before it stay in number.
      */
     size_t out = idle(b, start - SPS / 2, soft);
-    b->outPos = start;
+    /* Symbols already put out, after the burst before this one */
+    int skip = ((int32_t)(b->outPos - start) + SPS / 2) / SPS;
+    if (skip < 0)
+        skip = 0;
 
     /* Carrier offset: 4 (phi + offset) = pi + 4 offset */
     float offset = atan2f(-(float)b->cand.s, -(float)b->cand.c) / 4;
@@ -221,6 +235,7 @@ static size_t demodulate(struct tetraBurst *b, int8_t *soft)
     if (b->cand.pow > CLEAR_POW) {
         b->grid = true;
         b->gridAt = b->cand.at;
+        b->gridUntil = b->cand.at + DUE_LAST;
     }
 
     float mean = 0;
@@ -269,13 +284,16 @@ static size_t demodulate(struct tetraBurst *b, int8_t *soft)
         float s2 = (fabsf(v) - PI_F / 2) * k;
         s1 = s1 > 127 ? 127 : (s1 < -127 ? -127 : s1);
         s2 = s2 > 127 ? 127 : (s2 < -127 ? -127 : s2);
+        if (j < skip)
+            continue;
         soft[out++] = (int8_t)lrintf(s1);
         soft[out++] = (int8_t)lrintf(s2);
     }
-    b->outPos += BLOCK * SPS;
+    b->outPos = start + BLOCK * SPS;
 
     mseOut /= LEN - 4;
     b->bursts++;
+    b->lastAt = b->cand.at;
     if (learn) {
         b->errPow += STAT_ALPHA * (mseOut - b->errPow);
         b->offset += STAT_ALPHA * (mean - b->offset);
@@ -289,10 +307,9 @@ static size_t demodulate(struct tetraBurst *b, int8_t *soft)
  */
 static uint32_t threshold(const struct tetraBurst *b, uint32_t at)
 {
-    uint32_t d = at - b->gridAt;
-    if (!b->grid || d > DUE_LAST)
+    if (!b->grid || (int32_t)(b->gridUntil - at) < 0)
         return DETECT_POW;
-    d %= SLOT;
+    uint32_t d = (at - b->gridAt) % SLOT;
     return d <= DUE_WINDOW || d >= SLOT - DUE_WINDOW ? DUE_POW : DETECT_POW;
 }
 
@@ -419,6 +436,20 @@ size_t tetraBurst_process(struct tetraBurst *b, const int16_t *in, size_t n,
     if (b->written > delay)
         out += idle(b, b->written - delay, soft + out);
     return out;
+}
+
+void tetraBurst_signalOk(struct tetraBurst *b)
+{
+    uint32_t until = b->written + DUE_LAST_OK;
+    if (b->bursts == 0)
+        return;
+    if (!b->grid || (int32_t)(b->written - b->gridUntil) > 0) {
+        b->grid = true; /* From the burst just decoded, however weak */
+        b->gridAt = b->lastAt;
+        b->gridUntil = until;
+    } else if ((int32_t)(until - b->gridUntil) > 0) {
+        b->gridUntil = until;
+    }
 }
 
 unsigned tetraBurst_phaseError(const struct tetraBurst *b)

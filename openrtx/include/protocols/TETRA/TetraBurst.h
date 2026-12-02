@@ -41,7 +41,7 @@ extern "C" {
 #define TETRA_BURST_IN_RATE 48000
 #define TETRA_BURST_SPS 8
 #define TETRA_BURST_SYMBOLS 235 /* Length of a DMO burst */
-#define TETRA_BURST_HIST 4096   /* 144 kHz samples kept, power of two */
+#define TETRA_BURST_HIST 8192   /* 144 kHz samples kept, power of two */
 #define TETRA_BURST_INTERP 12
 #define TETRA_BURST_EQ_TAPS 9
 #define TETRA_BURST_CTX_SIZE 1024
@@ -75,9 +75,11 @@ struct tetraBurst {
     uint32_t lastPow;
     /* Candidate, a better one overlapping it, the best one after it */
     struct tetraBurstPeak cand, rival, follow;
-    bool grid;       /* A clear burst has been seen, ending at gridAt */
+    bool grid;          /* A clear burst has been seen, ending at gridAt */
     uint32_t gridAt;
-    uint32_t outPos; /* Next output symbol, in 144 kHz samples */
+    uint32_t lastAt;    /* End of the last burst demodulated */
+    uint32_t gridUntil; /* How long the grid is used */
+    uint32_t outPos;    /* Next output symbol, in 144 kHz samples */
     /* Radio: equalizer (with the gain), context correction */
     float eq[TETRA_BURST_EQ_TAPS];
     float ctxTable[TETRA_BURST_CTX_SIZE];
@@ -106,6 +108,12 @@ void tetraBurst_init(struct tetraBurst *b, float gain, const float *eq);
  */
 size_t tetraBurst_process(struct tetraBurst *b, const int16_t *in, size_t n,
                           int8_t *soft);
+
+/**
+ * Tell the demodulator that a block of the signal was decoded (CRC passed):
+ * the slot grid it has holds, look for weak bursts on it.
+ */
+void tetraBurst_signalOk(struct tetraBurst *b);
 
 /**
  * @return RMS phase error of the last bursts, % of pi/4.
