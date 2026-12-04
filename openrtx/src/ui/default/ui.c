@@ -65,6 +65,9 @@
 #include "hwconfig.h"
 #include "core/voicePromptUtils.h"
 #include "core/beeps.h"
+#ifdef CONFIG_TETRA
+#include "protocols/TETRA/TetraStatus.h"
+#endif
 
 /* UI main screen functions, their implementation is in "ui_main.c" */
 extern void _ui_drawMainBackground();
@@ -886,6 +889,29 @@ static void _ui_enterStandby()
     standby = true;
     redraw_needed = false;
     display_setBacklightLevel(0);
+}
+
+/**
+ * TETRA mode has no squelch: a call, or a text message that has just come
+ * in, wakes the display up as an open squelch does.
+ */
+static bool _ui_tetraActivity()
+{
+#ifdef CONFIG_TETRA
+    static long long lastSds;
+
+    if(state.channel.mode != OPMODE_TETRA)
+        return false;
+
+    struct tetraStatus ts;
+    tetra_getStatus(&ts);
+    bool newSds = (ts.sdsSrc != 0) && (ts.sdsTime != lastSds);
+    lastSds = ts.sdsTime;
+
+    return ts.call || ts.voice || newSds;
+#else
+    return false;
+#endif
 }
 
 static bool _ui_exitStandby(long long now)
@@ -2685,7 +2711,9 @@ void ui_updateFSM(bool *sync_rtx)
         }
 #endif //            CONFIG_GPS
 
-        if (txOngoing || rtx_rxSquelchOpen() || (state.volume != last_state.volume))
+        bool tetraActivity = _ui_tetraActivity();
+        if (txOngoing || rtx_rxSquelchOpen() || tetraActivity ||
+            (state.volume != last_state.volume))
         {
             _ui_exitStandby(now);
             return;
