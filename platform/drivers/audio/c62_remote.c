@@ -150,7 +150,8 @@ static void status(void)
 /**
  * Direct mode: lock, bursts demodulated (noise included) and clear ones,
  * relay type and address, talker and called party, speech frames and bad
- * ones, longest processing of a 30 ms block (ms), overruns.
+ * ones, longest processing of a 30 ms block (ms), overruns, TMO lock, and
+ * the times the burst equalizer left its range and started again.
  */
 static void dmoStatus(void)
 {
@@ -161,12 +162,13 @@ static void dmoStatus(void)
     tetra_getStatus(&ts);
     tetraSpeech_stats(&frames, &bad, &otherTs);
     reply("dm lk=%d sync=%d dmo=%d e=%u cfo=%d n=%lu ok=%lu via=%u-%u call=%d "
-          "talker=%lu dst=%lu fr=%lu bad=%lu up=%lu ov=%u tmo=%d",
+          "talker=%lu dst=%lu fr=%lu bad=%lu up=%lu ov=%u tmo=%d eqr=%lu",
           dg.dmoLocked, ts.sync, ts.dmo, dg.phaseErr, dg.carrierHz,
           (unsigned long)dg.dmoBursts, (unsigned long)dg.dmoGood, ts.relay,
           ts.relayAddr, ts.call, (unsigned long)ts.talker,
           (unsigned long)ts.callDst, (unsigned long)frames, (unsigned long)bad,
-          (unsigned long)dg.updateMax, ts.overruns, dg.locked);
+          (unsigned long)dg.updateMax, ts.overruns, dg.locked,
+          (unsigned long)dg.eqResets);
 }
 #endif
 

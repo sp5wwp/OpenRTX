@@ -37,6 +37,7 @@ static struct tetra_speech_ws ws;
 static int verbose;
 static unsigned nTraffic, nGood, nCalls, nSds, nPresence, nLocks;
 static FILE *speech;
+static size_t total; /* Input samples read */
 
 static void onEvent(void *user, const struct tetra_event *ev)
 {
@@ -44,7 +45,11 @@ static void onEvent(void *user, const struct tetra_event *ev)
     if (ev->type == TETRA_EV_TRAFFIC) {
         struct tetra_speech sp;
         nTraffic++;
-        nGood += tetra_speech_decode(&ws, &ev->u.traffic, &sp);
+        int good = tetra_speech_decode(&ws, &ev->u.traffic, &sp);
+        nGood += good;
+        if (verbose)
+            printf("[%02u/%u] traffic %d at %.3f s\n", ev->time.fn, ev->time.tn,
+                   good, total / 48000.0);
         for (int i = 0; speech && i < 2; i++) {
             int16_t w[1 + TETRA_SPEECH_BITS] = { sp.bfi[i] };
             for (int j = 0; j < TETRA_SPEECH_BITS; j++)
@@ -102,7 +107,7 @@ int main(int argc, char **argv)
     static int16_t buf[HALF_SAMPLES];
     static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)];
     uint32_t crc = 0;
-    size_t n, total = 0, bits = 0, most = 0;
+    size_t n, bits = 0, most = 0;
     while ((n = fread(buf, 2, HALF_SAMPLES, f)) > 0) {
         size_t k = tetraBurst_process(&demod, buf, n, soft);
         most = k > most ? k : most;
@@ -116,11 +121,11 @@ int main(int argc, char **argv)
     }
     printf("secs %.1f bursts %u good %u err %u%% cfo %d traffic %u frames %u "
            "bad %u calls %u sds %u presence %u locks %u maxbits %zu/%zu "
-           "rate %.1f eq %.3f %.3f %.3f\n",
+           "rate %.1f eq %.3f %.3f %.3f eqresets %u\n",
            total / 48000.0, demod.bursts, demod.goodBursts,
            tetraBurst_phaseError(&demod), tetraBurst_carrierOffset(&demod),
            nTraffic, 2 * nTraffic, 2 * nTraffic - nGood, nCalls, nSds,
            nPresence, nLocks, most, sizeof(soft), bits * 48000.0 / total,
-           demod.eq[3], demod.eq[4], demod.eq[5]);
+           demod.eq[3], demod.eq[4], demod.eq[5], demod.eqResets);
     return 0;
 }

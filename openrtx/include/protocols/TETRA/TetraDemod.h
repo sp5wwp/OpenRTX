@@ -115,6 +115,7 @@ struct tetraDemod {
     uint32_t badSymbols; /* Consecutive symbols with a high phase error */
     uint32_t holdLeft;   /* Symbols left without re-acquiring (okHold) */
     uint32_t failedAcq;  /* Re-acquisitions since the last good block */
+    float share[4];      /* Running share of each symbol value */
     uint32_t reacquired; /* Number of re-acquisitions */
     uint32_t slips;      /* Number of timing jumps followed */
 };

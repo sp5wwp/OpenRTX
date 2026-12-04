@@ -495,6 +495,7 @@ void tetra_getDiag(struct tetraDiag *out)
     out->dmoLocked = tetra_dmo_locked(&dmo);
     out->dmoBursts = burst.bursts;
     out->dmoGood = burst.goodBursts;
+    out->eqResets = burst.eqResets;
     if (out->dmoLocked) {
         out->phaseErr = tetraBurst_phaseError(&burst);
         out->carrierHz = tetraBurst_carrierOffset(&burst);

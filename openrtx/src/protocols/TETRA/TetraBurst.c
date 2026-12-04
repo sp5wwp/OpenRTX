@@ -39,6 +39,13 @@
 #define DUE_LAST (72u * SLOT)      /* How long: a multiframe */
 #define DUE_LAST_OK (288u * SLOT)  /* After a block decoded: 4 s */
 #define DUE_SYM 16
+/*
+ * A steady carrier (a transmitter whose PA stays on between its bursts) has
+ * one phase change for every symbol: its 4th power sum is as large as a
+ * clean burst's. Its 2nd power sum is just as large, where a burst's, with
+ * its phase changes of +-pi/4 and +-3pi/4, is near zero. The detector's
+ * power is the 4th power one less the 2nd power one.
+ */
 /* Bursts are a slot (255 symbols) apart at least, with some tolerance */
 #define SPACING (245 * SPS)
 /* When to judge a candidate: the peak of a burst in the next slot is seen */
@@ -63,6 +70,13 @@
  */
 #define LEARN_POW POWER(0.35f)
 #define SKIP_ERROR (0.70f * PI_F / 4)
+/*
+ * The equalizer starts again when its centre tap or its DC gain leaves this
+ * factor of where it started. All taps near zero is a trap: every symbol then
+ * has the same phase, which fits a constellation point with no error at all,
+ * so learning keeps it there, and noise too looks like a perfect burst.
+ */
+#define EQ_RANGE 2.0f
 #define EQ_MU 0.002f
 #define CTX_MU 0.008f
 /* Soft value at pi/4 from the decision boundary, see TetraDemod.c */
@@ -124,6 +138,7 @@ void tetraBurst_init(struct tetraBurst *b, float gain, const float *eq)
         memcpy(b->eq, eq, sizeof(b->eq));
     else
         b->eq[EQ_HALF] = 1.0f;
+    memcpy(b->eqStart, b->eq, sizeof(b->eq));
     b->errPow = 1.0f;
 }
 
@@ -178,6 +193,24 @@ static void followOffset(const float *err, float *offs)
         }
         offs[j] = cnt > 0 ? sum / cnt : 0;
     }
+}
+
+/**
+ * Whether the equalizer is still where it can be: finite, centre tap and DC
+ * gain within EQ_RANGE of the start.
+ */
+static bool eqSane(const struct tetraBurst *b)
+{
+    float dc = 0, dc0 = 0;
+    for (int i = 0; i < EQ_TAPS; i++) {
+        if (!isfinite(b->eq[i]))
+            return false;
+        dc += b->eq[i];
+        dc0 += b->eqStart[i];
+    }
+    float c = b->eq[EQ_HALF], c0 = b->eqStart[EQ_HALF];
+    return c * EQ_RANGE > c0 && c < c0 * EQ_RANGE && dc * EQ_RANGE > dc0
+        && dc < dc0 * EQ_RANGE;
 }
 
 /**
@@ -259,6 +292,12 @@ static size_t demodulate(struct tetraBurst *b, int8_t *soft)
             float mu = EQ_MU * e / pow;
             for (int i = 0; i < EQ_TAPS; i++)
                 b->eq[i] -= mu * (raw[j + i] - (i == EQ_HALF ? mean : 0));
+        }
+        if (!eqSane(b)) {
+            memcpy(b->eq, b->eqStart, sizeof(b->eq));
+            memset(b->ctxTable, 0, sizeof(b->ctxTable));
+            b->eqResets++;
+            learn = false;
         }
     }
 
@@ -353,9 +392,12 @@ static size_t detect(struct tetraBurst *b, int8_t *soft)
     for (int i = 0; i < EQ_TAPS; i++)
         z += b->eq[i] * b->hist[(now + (i - EQ_HALF) * SPS) & HIST_MASK];
     uint8_t a = (uint8_t)(int32_t)lrintf(z * ANGLE_SCALE);
+    uint8_t a2 = (uint8_t)(int32_t)lrintf(z * (ANGLE_SCALE / 2));
     uint8_t old = b->angle[b->anglePos];
+    uint8_t old2 = b->angle2[b->anglePos];
     bool full = b->written > (LEN + EQ_TAPS) * SPS;
     b->angle[b->anglePos] = a;
+    b->angle2[b->anglePos] = a2;
     if (++b->anglePos == LEN * SPS)
         b->anglePos = 0;
 
@@ -363,12 +405,19 @@ static size_t detect(struct tetraBurst *b, int8_t *soft)
     /* sin(x) = cos(x - 64 steps) */
     b->sumCos[p] += cosTable[a];
     b->sumSin[p] += cosTable[(uint8_t)(a - 64)];
+    b->sumCos2[p] += cosTable[a2];
+    b->sumSin2[p] += cosTable[(uint8_t)(a2 - 64)];
     if (full) {
         b->sumCos[p] -= cosTable[old];
         b->sumSin[p] -= cosTable[(uint8_t)(old - 64)];
+        b->sumCos2[p] -= cosTable[old2];
+        b->sumSin2[p] -= cosTable[(uint8_t)(old2 - 64)];
     }
-    uint32_t pow = (uint32_t)(b->sumCos[p] * b->sumCos[p])
-                 + (uint32_t)(b->sumSin[p] * b->sumSin[p]);
+    uint32_t pow4 = (uint32_t)(b->sumCos[p] * b->sumCos[p])
+                  + (uint32_t)(b->sumSin[p] * b->sumSin[p]);
+    uint32_t pow2 = (uint32_t)(b->sumCos2[p] * b->sumCos2[p])
+                  + (uint32_t)(b->sumSin2[p] * b->sumSin2[p]);
+    uint32_t pow = pow4 > pow2 ? pow4 - pow2 : 0;
 
     if (b->cand.next)
         setAfter(&b->cand, pow);

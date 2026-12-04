@@ -67,11 +67,17 @@ struct tetraBurst {
     float sum[TETRA_BURST_SPS];
     int16_t hist[TETRA_BURST_HIST];
     uint32_t written;
-    /* Detector: 4th power phasors over the last burst length */
+    /*
+     * Detector: 4th power phasors over the last burst length, and 2nd power
+     * ones, which are large on a steady carrier but not on a burst
+     */
     uint8_t angle[TETRA_BURST_SYMBOLS * TETRA_BURST_SPS];
+    uint8_t angle2[TETRA_BURST_SYMBOLS * TETRA_BURST_SPS];
     unsigned anglePos;
     int32_t sumCos[TETRA_BURST_SPS];
     int32_t sumSin[TETRA_BURST_SPS];
+    int32_t sumCos2[TETRA_BURST_SPS];
+    int32_t sumSin2[TETRA_BURST_SPS];
     uint32_t lastPow;
     /* Candidate, a better one overlapping it, the best one after it */
     struct tetraBurstPeak cand, rival, follow;
@@ -82,12 +88,14 @@ struct tetraBurst {
     uint32_t outPos;    /* Next output symbol, in 144 kHz samples */
     /* Radio: equalizer (with the gain), context correction */
     float eq[TETRA_BURST_EQ_TAPS];
+    float eqStart[TETRA_BURST_EQ_TAPS]; /* What it starts from */
     float ctxTable[TETRA_BURST_CTX_SIZE];
     /* Statistics */
-    uint32_t bursts; /* Bursts demodulated */
-    float errPow;    /* Mean square phase error of the last bursts, rad^2 */
-    float offset;    /* Mean carrier offset of the last bursts, rad/symbol */
+    uint32_t bursts;   /* Bursts demodulated */
+    float errPow;      /* Mean square phase error of the last bursts, rad^2 */
+    float offset;      /* Mean carrier offset of the last bursts, rad/symbol */
     uint32_t goodBursts;
+    uint32_t eqResets; /* The equalizer left its range: started again */
 };
 
 /**

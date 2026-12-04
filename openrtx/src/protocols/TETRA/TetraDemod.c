@@ -76,6 +76,16 @@
  * transient of a receiver that has just been turned on).
  */
 #define FULL_RESET_AFTER 3
+/*
+ * A pi/4-DQPSK signal has its four phase changes about equally often. A
+ * steady carrier (a direct mode transmitter whose PA stays on between its
+ * bursts) has only one. Fitted to it, the gain can run to zero: then every
+ * symbol is decided the same with no error at all, a state that noise keeps
+ * too. When one value has more than STEADY_SHARE of the symbols, the loops do
+ * not adapt, and the signal counts as lost.
+ */
+#define STEADY_SHARE 0.6f
+#define SHARE_ALPHA (1.0f / 64)
 /* Largest plausible sample clock offset: 200 ppm, in samples per symbol */
 #define RATE_MAX (200e-6f * SPS)
 
@@ -161,6 +171,8 @@ void tetraDemod_init(struct tetraDemod *dm)
     dm->eq[EQ_HALF] = 1.0f;
     dm->eqInit[EQ_HALF] = 1.0f;
     dm->eqGood[EQ_HALF] = 1.0f;
+    for (int q = 0; q < 4; q++)
+        dm->share[q] = 0.25f;
 }
 
 /**
@@ -193,6 +205,8 @@ static void reacquire(struct tetraDemod *dm)
     dm->errFast = 0;
     dm->badSymbols = 0;
     dm->holdLeft = 0;
+    for (int q = 0; q < 4; q++)
+        dm->share[q] = 0.25f;
     dm->reacquired++;
 }
 
@@ -337,13 +351,20 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
      * Adapt only on a usable signal, not during a fade or a glitch: the
      * fast error average reacts within a few milliseconds.
      */
+    float x = dm->gain * (d - dm->offset);
+    int q = decide(x);
+    bool steady = false;
+    for (int i = 0; i < 4; i++) {
+        dm->share[i] += SHARE_ALPHA * ((i == (q + 3) / 2) - dm->share[i]);
+        steady |= dm->share[i] > STEADY_SHARE;
+    }
+
     bool converging = dm->symbols < GRACE_SYMBOLS;
-    bool adapt = converging || dm->errFast < BAD_ERROR * BAD_ERROR;
+    bool adapt = !steady && (converging || dm->errFast < BAD_ERROR * BAD_ERROR);
     bool adaptFit = adapt && (P.fitHold == 0 || dm->acquired);
 
     /* Least-squares fit of t = gain * (d - offset) to the decisions */
-    float x = dm->gain * (d - dm->offset);
-    float t = decide(x) * (PI_F / 4);
+    float t = q * (PI_F / 4);
     t += 2 * PI_F * roundf((x - t) / (2 * PI_F)); /* Keep 2 pi clicks */
     if (adaptFit) {
         dm->sx += P.fitAlpha * (d - dm->sx);
@@ -405,8 +426,12 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
      */
     if (dm->holdLeft > 0)
         dm->holdLeft--;
-    if (dm->acquired && !converging && dm->errPow >= BAD_ERROR * BAD_ERROR) {
+    if (dm->acquired
+        && (steady || (!converging && dm->errPow >= BAD_ERROR * BAD_ERROR))) {
         if (++dm->badSymbols >= BAD_SYMBOLS && dm->holdLeft == 0) {
+            /* After a steady carrier the gain and offset are wrong too */
+            if (steady && dm->failedAcq < FULL_RESET_AFTER - 1)
+                dm->failedAcq = FULL_RESET_AFTER - 1;
             reacquire(dm);
             return 0;
         }

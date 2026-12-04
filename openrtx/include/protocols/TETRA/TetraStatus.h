@@ -106,6 +106,7 @@ struct tetraDiag {
     bool dmoLocked;      /**< libtetra DMO lock */
     uint32_t dmoBursts;  /**< DMO: bursts demodulated, noise included */
     uint32_t dmoGood;    /**< DMO: clear bursts */
+    uint32_t eqResets;   /**< DMO: equalizer left its range, reset */
     uint32_t updateMax;  /**< Longest processing of a 30 ms block, ms */
     bool eqSeed;         /**< Equalizer started from the measured taps */
     float eq[9];         /**< Equalizer taps */
