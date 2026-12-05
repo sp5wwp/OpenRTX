@@ -193,16 +193,41 @@ static size_t poolAlloc(struct messageCtx *ctx, size_t len)
  *
  * @return the freshly allocated storage, or NULL on allocation failure.
  */
+#ifdef CONFIG_MESSAGES_SECTION
+/* The storage in a section of the platform's choice, off the heap */
+static struct messageCtx staticStorage
+    __attribute__((section(CONFIG_MESSAGES_SECTION)));
+#endif
+
 static struct messageCtx *allocate(void)
 {
+#ifdef CONFIG_MESSAGES_SECTION
+    struct messageCtx *storage = &staticStorage;
+#else
     struct messageCtx *storage = malloc(sizeof(*storage));
     if (storage == NULL)
         return NULL;
+#endif
 
     // Zeroes every counter and sets each descriptor to PKT_STATUS_IDLE,
     // which is zero.
     memset(storage, 0, sizeof(*storage));
     return storage;
+}
+
+/**
+ * \internal
+ * Release the storage obtained from allocate().
+ *
+ * @param storage: the storage, NULL is ignored.
+ */
+static void release(struct messageCtx *storage)
+{
+#ifdef CONFIG_MESSAGES_SECTION
+    (void) storage;
+#else
+    free(storage);
+#endif
 }
 
 /**
@@ -327,7 +352,7 @@ void messages_init(void)
     memset(sources, 0, sizeof(sources));
     numSources = 0;
     nextSequence = 1;
-    free(ctx);
+    release(ctx);
     ctx = NULL;
 }
 
@@ -336,7 +361,7 @@ void messages_terminate(void)
     if ((ctx != NULL) && slotsBusy(ctx))
         return;
 
-    free(ctx);
+    release(ctx);
     ctx = NULL;
 }
 

@@ -8,12 +8,6 @@
 #include "core/audio_codec.h"
 #include <pthread.h>
 #include "core/threads.h"
-// codec2 system library has a weird include prefix
-#if defined(PLATFORM_LINUX)
-#include <codec2/codec2.h>
-#else
-#include "codec2.h"
-#endif
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -21,6 +15,55 @@
 #include "core/dsp.h"
 #include "core/utils.h"
 #include "hwconfig.h"
+// codec2 system library has a weird include prefix
+#if defined(CONFIG_CODEC2_MOD)
+#include "codec2_mod.h"
+#elif defined(PLATFORM_LINUX)
+#include <codec2/codec2.h>
+#else
+#include "codec2.h"
+#endif
+
+/*
+ * The codec state of a thread: an encoder or a decoder, only the one in use.
+ * Codec2-mod (CONFIG_CODEC2_MOD, 3200 bit/s only) does no allocation of its
+ * own: its state is one struct, here on the heap for the life of the thread.
+ * The stock Codec2 allocates in codec2_create().
+ */
+#if defined(CONFIG_CODEC2_MOD)
+typedef codec2_encoder_t c2enc_t;
+typedef codec2_decoder_t c2dec_t;
+
+static c2enc_t *c2_encCreate(void)
+{
+    c2enc_t *c = malloc(sizeof(*c));
+    if (c != NULL)
+        codec2_encoder_init(c);
+    return c;
+}
+
+static c2dec_t *c2_decCreate(void)
+{
+    c2dec_t *c = malloc(sizeof(*c));
+    if (c != NULL)
+        codec2_decoder_init(c);
+    return c;
+}
+
+#define c2_encode(c, bits, speech) codec2_encode((c), (bits), (speech))
+#define c2_decode(c, speech, bits) codec2_decode((c), (speech), (bits))
+#define c2_encDestroy(c) free(c)
+#define c2_decDestroy(c) free(c)
+#else
+typedef struct CODEC2 c2enc_t;
+typedef struct CODEC2 c2dec_t;
+#define c2_encCreate() codec2_create(CODEC2_MODE_3200)
+#define c2_decCreate() codec2_create(CODEC2_MODE_3200)
+#define c2_encode(c, bits, speech) codec2_encode((c), (bits), (speech))
+#define c2_decode(c, speech, bits) codec2_decode((c), (speech), (bits))
+#define c2_encDestroy(c) codec2_destroy(c)
+#define c2_decDestroy(c) codec2_destroy(c)
+#endif
 
 #define BUF_SIZE 4
 #define CODEC2_FRAME_SAMPLES 160 /* Samples per codec2 3200-mode frame */
@@ -180,7 +223,7 @@ static void *encodeFunc(void *arg)
 {
     streamId iStream;
     pathId iPath = *((pathId *)arg);
-    struct CODEC2 *codec2;
+    c2enc_t *codec2;
     struct dcBlock dcBlock;
 
 #if CONFIG_MIC_OVERSAMPLE > 1
@@ -206,9 +249,9 @@ static void *encodeFunc(void *arg)
         goto exit_free;
 
     dsp_resetState(dcBlock);
-    codec2 = codec2_create(CODEC2_MODE_3200);
+    codec2 = c2_encCreate();
 
-    while (reqStop == false) {
+    while ((codec2 != NULL) && (reqStop == false)) {
         // Invalid audio path, quit
         if (audioPath_getStatus(iPath) != PATH_OPEN)
             break;
@@ -239,7 +282,7 @@ static void *encodeFunc(void *arg)
         // first half and then the second one, sequentially.
         // Data ready flag is rised once all the 16 bytes contain new data.
         uint64_t frame = 0;
-        codec2_encode(codec2, ((uint8_t *)&frame), audio.data);
+        c2_encode(codec2, ((uint8_t *)&frame), audio.data);
 
         pthread_mutex_lock(&data_mutex);
 
@@ -261,7 +304,8 @@ static void *encodeFunc(void *arg)
     }
 
     audioStream_terminate(iStream);
-    codec2_destroy(codec2);
+    if (codec2 != NULL)
+        c2_encDestroy(codec2);
 
 exit_free:
     free(adcBuf);
@@ -284,7 +328,7 @@ static void *decodeFunc(void *arg)
     streamId oStream;
     pathId oPath = *((pathId *)arg);
     int16_t audioBuf[DMA_BUF_SAMPLES];
-    struct CODEC2 *codec2;
+    c2dec_t *codec2;
 
     // Open output stream
     memset(audioBuf, 0x00, DMA_BUF_SAMPLES * sizeof(stream_sample_t));
@@ -296,7 +340,7 @@ static void *decodeFunc(void *arg)
         return NULL;
     }
 
-    codec2 = codec2_create(CODEC2_MODE_3200);
+    codec2 = c2_decCreate();
 
     // Ensure that thread start is correctly synchronized with the output
     // stream to avoid having the decode function writing in a memory area
@@ -304,7 +348,7 @@ static void *decodeFunc(void *arg)
     // noises at speaker output. Behaviour observed on both Module17 and MD-UV380
     outputStream_sync(oStream, false);
 
-    while (reqStop == false) {
+    while ((codec2 != NULL) && (reqStop == false)) {
         // Invalid path, quit
         if (audioPath_getStatus(oPath) != PATH_OPEN)
             break;
@@ -332,7 +376,7 @@ static void *decodeFunc(void *arg)
             break;
 
         if (newData) {
-            codec2_decode(codec2, audioBuf, ((uint8_t *)&frame));
+            c2_decode(codec2, audioBuf, ((uint8_t *)&frame));
 
 #ifdef PLATFORM_MD3x0
             // Bump up volume a little bit, as on MD3x0 is quite low
@@ -349,7 +393,8 @@ static void *decodeFunc(void *arg)
 
     // Stop stream and wait until its effective termination
     audioStream_stop(oStream);
-    codec2_destroy(codec2);
+    if (codec2 != NULL)
+        c2_decDestroy(codec2);
 
     // In case thread terminates due to invalid path or stream error, detach it
     // to ensure that its memory gets freed by the OS.

@@ -44,6 +44,24 @@ extern "C" {
 #define CONFIG_M17_SMS
 
 /*
+ * The inbox storage (about 7 KiB) and the compose buffer are static, in
+ * PSRAM, not on the heap. Newlib's malloc arena is what is left of the
+ * 256 KiB SRAM, about 70 KiB, and Codec2 needs a large block of it at the
+ * start of each M17 call: with the inbox there too, codec2_create() failed
+ * and the radio halted on an assert when a voice call came in. (The PSRAM
+ * heap of the HAL, csk_malloc, hangs the radio at boot.)
+ */
+#define CONFIG_MESSAGES_SECTION ".psram_section"
+
+/*
+ * The framebuffer (40 KiB) in PSRAM too, the SRAM it leaves goes to the heap:
+ * Codec2 needs about 31 KiB at the start of each M17 call, the encoder as
+ * much again when TX follows RX at once. The panel gets a copy anyway
+ * (shadowBuffer of display_c62.c, also in PSRAM).
+ */
+#define CONFIG_GFX_FB_SECTION ".psram_section"
+
+/*
  * Settings and VFO are saved a few seconds after they change: at power off
  * the supply collapses too fast for a reliable flash write.
  */

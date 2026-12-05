@@ -155,6 +155,18 @@ if(C62_TETRA)
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraSpeech.c)
 endif()
 
+# Codec2-mod (split-no-doubles), the M17 speech codec: no allocations of
+# its own, the encoder or decoder state is allocated by the codec thread
+set(C62_CODEC2_MOD ${WEST_TOPDIR}/modules/lib/codec2-mod)
+if(NOT EXISTS ${C62_CODEC2_MOD}/src/codec2_mod.c)
+  message(FATAL_ERROR "Codec2-mod not found in ${C62_CODEC2_MOD}: run "
+                      "'west update --group-filter +csk6'")
+endif()
+file(GLOB C62_CODEC2_MOD_SRC ${C62_CODEC2_MOD}/src/*.c)
+target_sources(app PRIVATE ${C62_CODEC2_MOD_SRC})
+target_include_directories(app PRIVATE ${C62_CODEC2_MOD}/inc)
+target_compile_definitions(app PRIVATE CONFIG_CODEC2_MOD)
+
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, TETRA ${C62_TETRA} "
                "(speech ${C62_TETRA_SPEECH}), REG_43 sweep ${C62_REG43_SWEEP}, "
                "baseband dump ${C62_BASEBAND_DUMP} "

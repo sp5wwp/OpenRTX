@@ -93,8 +93,6 @@ target_include_directories(app
     openrtx/include
     platform
 
-    subprojects/codec2
-    subprojects/codec2/src
 
     lib/minmea/include
     lib/qdec/include
@@ -152,6 +150,21 @@ target_sources(app
     openrtx/src/ui/default/ui_messages.c
     openrtx/src/ui/default/ui_strings.c
 
+
+    lib/minmea/minmea.c
+    lib/QRCode/qrcode.c
+)
+
+# Codec2: the C62 uses Codec2-mod (platform/targets/c62/CMakeLists.txt), the
+# other targets the stock one, a Meson subproject
+if (NOT ${BOARD} STREQUAL "c62")
+target_include_directories(app
+  PRIVATE
+    subprojects/codec2
+    subprojects/codec2/src
+)
+target_sources(app
+  PRIVATE
     subprojects/codec2/src/dump.c
     subprojects/codec2/src/lpc.c
     subprojects/codec2/src/nlp.c
@@ -171,10 +184,8 @@ target_sources(app
     subprojects/codec2/src/pack.c
     subprojects/codec2/src/codebooknewamp1.c
     subprojects/codec2/src/codebooknewamp1_energy.c
-
-    lib/minmea/minmea.c
-    lib/QRCode/qrcode.c
 )
+endif()
 
 # The FPUs of the supported targets are mostly single precision only. Without
 # -fsingle-precision-constant the double literals are computed by the software

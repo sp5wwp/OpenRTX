@@ -24,6 +24,9 @@ manifest:
     - name: sp5wwp
       url-base: https://github.com/sp5wwp
 
+    - name: m17
+      url-base: https://github.com/M17-Project
+
   projects:
     # Zephyr mainline modules
     - name: zephyr
@@ -118,6 +121,16 @@ manifest:
       repo-path: OpenACELP
       revision: 54999153be87a99f684c837c376b0fefc2462bda
       path: modules/lib/openacelp
+      groups:
+        - csk6
+
+    # Codec2-mod (branch split-no-doubles): Codec2 3200 without allocations,
+    # the M17 speech codec of the C62
+    - name: codec2-mod
+      remote: m17
+      repo-path: Codec2-mod
+      revision: 1e5d64254e1a6d0261545d6520f45335b2d5c026
+      path: modules/lib/codec2-mod
       groups:
         - csk6
 

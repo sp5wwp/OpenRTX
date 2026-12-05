@@ -137,6 +137,9 @@ static bw_t _color2bw(color_t true_color)
 
 #if defined(PLATFORM_LINUX)
 static PIXEL_T framebuffer[FB_SIZE];
+#elif defined(CONFIG_GFX_FB_SECTION)
+/* In a section of the platform's choice (hwconfig.h), not zeroed at boot */
+static PIXEL_T __attribute__((section(CONFIG_GFX_FB_SECTION))) framebuffer[FB_SIZE];
 #else
 static PIXEL_T __attribute__((section(".bss.fb"))) framebuffer[FB_SIZE];
 #endif
@@ -145,6 +148,11 @@ static char text[32];
 void gfx_init()
 {
     display_init();
+
+#ifdef CONFIG_GFX_FB_SECTION
+    // Its section may not be zeroed at boot
+    memset(framebuffer, 0x00, FB_SIZE * sizeof(PIXEL_T));
+#endif
 
     // Clear text buffer
     memset(text, 0x00, 32);

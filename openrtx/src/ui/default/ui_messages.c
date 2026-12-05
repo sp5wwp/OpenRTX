@@ -206,8 +206,15 @@ static void startCompose(ui_state_t *ui_state, const char *recipient,
     /* The draft buffer exists only while the compose screen is up; the
      * draw and input code rely on it, so stay on the current screen if
      * the allocation fails. */
-    if (ui_state->compose_body == NULL)
+    if (ui_state->compose_body == NULL) {
+#ifdef CONFIG_MESSAGES_SECTION
+        static char composeBody[MSG_BODY_MAX_LEN]
+            __attribute__((section(CONFIG_MESSAGES_SECTION)));
+        ui_state->compose_body = composeBody;
+#else
         ui_state->compose_body = malloc(MSG_BODY_MAX_LEN);
+#endif
+    }
     if (ui_state->compose_body == NULL)
         return;
 
@@ -238,7 +245,9 @@ static void startCompose(ui_state_t *ui_state, const char *recipient,
 
 void _ui_endCompose(ui_state_t *ui_state)
 {
+#ifndef CONFIG_MESSAGES_SECTION
     free(ui_state->compose_body);
+#endif
     ui_state->compose_body = NULL;
     state.ui_screen = MESSAGES_LIST;
 }
