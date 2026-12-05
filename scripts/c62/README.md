@@ -60,7 +60,7 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | Option | Default | Effect |
 |---|---|---|
 | `C62_WIDE_RX` | `ON` | M17-mode RX uses BK4819 `REG_43 = 0x7e28`, the widest documented filter (see section 4) |
-| `C62_BASEBAND_DUMP` | `ON` | Send raw 48 kHz RX audio over the UART. The console log is muted after audio starts |
+| `C62_BASEBAND_DUMP` | `OFF` | Send raw 48 kHz RX audio over the UART. The console log is muted after audio starts. For tests only: with it the radio freezes when M17 transmits |
 | `C62_BASEBAND_DUMP_BAUD` | `115200` | UART baud rate during the dump |
 | `C62_BASEBAND_DUMP_BURST` | `ON` | Record 1 MiB (10.4 s) to PSRAM, send it, repeat |
 | `C62_BASEBAND_DUMP_FORMAT` | `1` | `1` = 16-bit samples, `2` = 12-bit packed (13.9 s per burst) |
@@ -101,8 +101,10 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all \
 
 ## 3. Capture the RX baseband
 
-The dump uses the UART TX line on the Kenwood connector, which is the line
-your programming cable receives on. Put the radio in **M17 mode** on the
+Build with `-DC62_BASEBAND_DUMP=ON` (off by default, and M17 transmit
+freezes the radio in such a build). The dump uses the UART TX line on the
+Kenwood connector, which is the line your programming cable receives on.
+Put the radio in **M17 mode** on the
 wanted frequency. M17 mode applies the flat audio path: AF bypass, no
 emphasis, no DC filters and the wide `REG_43`. Then:
 
@@ -222,8 +224,8 @@ receives.
 
 ## 6. Remote control (test builds)
 
-Build with `-DC62_REMOTE=ON` to drive the radio from a computer over the
-same cable. The cable's host TX line reaches the radio on GPIOA_15, which is
+Build with `-DC62_BASEBAND_DUMP=ON -DC62_REMOTE=ON` to drive the radio from
+a computer over the same cable. The cable's host TX line reaches the radio on GPIOA_15, which is
 both UART2 RXD and the PTT button: the firmware switches the pad to UART RX,
 so **PTT does nothing in these builds**. Replies travel as control packets
 of the baseband dump (magic `A5 5A C3 3D`) between its sample packets, so

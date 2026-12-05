@@ -48,12 +48,13 @@ target_sources(app
 # C62_WIDE_RX: widest BK4819 RX channel filter in M17 mode (REG_43 0x7e28).
 # C62_BASEBAND_DUMP: stream the raw 48 kHz RX audio over the console UART,
 #   muting the log. See platform/drivers/audio/baseband_dump_c62.h and
-#   scripts/c62_bbdump.py.
+#   scripts/c62_bbdump.py. A test feature, off by default: with it the radio
+#   freezes when M17 transmits (the cause is not found yet).
 # C62_REG43_SWEEP: in M17 RX, cycle REG_43 through test values, each for
 #   C62_REG43_SWEEP_MS. Use it with the dump to measure each setting.
 #
 option(C62_WIDE_RX "Widest BK4819 RX filter in M17 mode" ON)
-option(C62_BASEBAND_DUMP "Stream raw RX baseband over UART" ON)
+option(C62_BASEBAND_DUMP "Stream raw RX baseband over UART" OFF)
 # C62_REMOTE: remote control over the programming cable, for automated tests
 #   (scripts/c62_remote.py). The cable's TX line is the PTT pad, which
 #   becomes UART RX: PTT does not work in these builds.
