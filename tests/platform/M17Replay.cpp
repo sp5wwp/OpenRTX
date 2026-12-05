@@ -16,15 +16,9 @@
 
 using namespace M17;
 
-M17Replay::M17Replay(const bool invertPhase, const bool verbose)
-    : invertPhase(invertPhase)
-    , verbose(verbose)
-    , locked(false)
-    , haveStreamFn(false)
-    , lastStreamFn(0)
-    , packetLen(0)
-    , packetNext(0)
-    , count{}
+M17Replay::M17Replay(const bool invertPhase, const bool verbose) :
+    invertPhase(invertPhase), verbose(verbose), locked(false),
+    haveStreamFn(false), lastStreamFn(0), packetLen(0), packetNext(0), count{}
 {
     demod.init();
 }
@@ -96,7 +90,7 @@ void M17Replay::processBlock(const int16_t *block, const double time)
 
     for (size_t i = 0; i < BLOCK_SAMPLES; i++) {
         if (demod.sample(block[i], invertPhase)) {
-            frame = demod.getFrame();
+            softFrame = demod.getSoftFrame();
             frameReady = true;
         }
     }
@@ -122,7 +116,7 @@ void M17Replay::processBlock(const int16_t *block, const double time)
     if (!frameReady || !locked)
         return;
 
-    switch (decoder.decodeFrame(frame)) {
+    switch (decoder.decodeFrame(softFrame)) {
         case FrameType::LINK_SETUP:
             handleLinkSetup(time);
             break;

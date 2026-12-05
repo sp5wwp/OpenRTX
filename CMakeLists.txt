@@ -45,14 +45,24 @@ endif()
 #
 # Create the board_root folder and the proper folder tree for the targets
 #
-execute_process(COMMAND ${CMAKE_COMMAND} -E copy_directory
-                ${CMAKE_CURRENT_LIST_DIR}/platform/targets/${BOARD}
-                ${CMAKE_CURRENT_LIST_DIR}/build/board_root/boards/${ARCH}/${BOARD})
+set(BOARD_SRC_DIR ${CMAKE_CURRENT_LIST_DIR}/platform/targets/${BOARD})
+# configure_file makes every copied file a configure dependency, so editing a
+# board file in the source tree refreshes the copy on the next build.
+file(GLOB_RECURSE BOARD_FILES
+     RELATIVE ${BOARD_SRC_DIR}
+     CONFIGURE_DEPENDS
+     ${BOARD_SRC_DIR}/*)
+
+foreach (BOARD_FILE IN LISTS BOARD_FILES)
+    configure_file(${BOARD_SRC_DIR}/${BOARD_FILE}
+                   ${CMAKE_BINARY_DIR}/board_root/boards/${ARCH}/${BOARD}/${BOARD_FILE}
+                   COPYONLY)
+endforeach()
 
 #
 # Set the BOARD_ROOT and OPENRTX_ROOT variables
 #
-set(BOARD_ROOT ${CMAKE_CURRENT_LIST_DIR}/build/board_root)
+set(BOARD_ROOT ${CMAKE_BINARY_DIR}/board_root)
 set(OPENRTX_ROOT ${CMAKE_CURRENT_LIST_DIR})
 
 #
@@ -118,6 +128,7 @@ target_sources(app
     openrtx/src/core/voicePromptUtils.c
     openrtx/src/core/voicePromptData.S
     openrtx/src/core/nvmem_access.c
+    openrtx/src/core/messages.c
     openrtx/src/rtx/rtx.cpp
     openrtx/src/rtx/OpMode_FM.cpp
     openrtx/src/rtx/OpMode_M17.cpp
@@ -130,10 +141,15 @@ target_sources(app
     openrtx/src/protocols/M17/FrameEncoder.cpp
     openrtx/src/protocols/M17/FrameDecoder.cpp
     openrtx/src/protocols/M17/LinkSetupFrame.cpp
+    openrtx/src/protocols/M17/PacketDeframer.cpp
+    openrtx/src/protocols/M17/PacketFramer.cpp
+    openrtx/src/protocols/M17/SmsPacket.cpp
+    openrtx/src/protocols/M17/MessageSource.cpp
 
     openrtx/src/ui/default/ui.c
     openrtx/src/ui/default/ui_main.c
     openrtx/src/ui/default/ui_menu.c
+    openrtx/src/ui/default/ui_messages.c
     openrtx/src/ui/default/ui_strings.c
 
     subprojects/codec2/src/dump.c
@@ -158,4 +174,14 @@ target_sources(app
 
     lib/minmea/minmea.c
     lib/QRCode/qrcode.c
+)
+
+# The FPUs of the supported targets are mostly single precision only. Without
+# -fsingle-precision-constant the double literals are computed by the software
+# floating point routines instead of the FPU, -Wdouble-promotion flags the
+# remaining implicit float to double conversions.
+target_compile_options(app
+  PRIVATE
+    -fsingle-precision-constant
+    -Wdouble-promotion
 )

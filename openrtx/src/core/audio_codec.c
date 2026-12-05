@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <errno.h>
 #include "core/dsp.h"
+#include "core/utils.h"
 #include "hwconfig.h"
 
 #define BUF_SIZE 4
@@ -109,6 +110,14 @@ bool codec_running()
     return running;
 }
 
+bool codec_queueEmpty(const pathId path)
+{
+    if ((running == false) || (audioPath != path))
+        return true;
+
+    return numElements == 0;
+}
+
 int codec_popFrame(uint8_t *frame, const bool blocking)
 {
     if (running == false)
@@ -173,24 +182,30 @@ static void *encodeFunc(void *arg)
     pathId iPath = *((pathId *)arg);
     struct CODEC2 *codec2;
     struct dcBlock dcBlock;
-    struct decimatorState decimator;
+
+#if CONFIG_MIC_OVERSAMPLE > 1
+    // Decimate through a low pass filter, so mic audio above 4 kHz does not
+    // fold into the band. Set up first: the exit path terminates it.
+    struct lowPassDecimator lowPass;
+    if (dsp_lowPassInit(&lowPass, CONFIG_MIC_OVERSAMPLE) < 0)
+        goto exit;
+#endif
 
     // Allocate on the heap, as the stack isn't big enough for oversampling
     // above 2 or so.
     stream_sample_t *adcBuf = malloc(DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE
                                      * sizeof(stream_sample_t));
     if (adcBuf == NULL)
-        goto exit;
+        goto exit_free;
 
     iStream = audioStream_start(iPath, adcBuf,
                                 DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE,
                                 8000 * CONFIG_MIC_OVERSAMPLE,
                                 STREAM_INPUT | BUF_CIRC_DOUBLE);
     if (iStream < 0)
-        goto exit;
+        goto exit_free;
 
     dsp_resetState(dcBlock);
-    dsp_resetState(decimator);
     codec2 = codec2_create(CODEC2_MODE_3200);
 
     while (reqStop == false) {
@@ -205,18 +220,18 @@ static void *encodeFunc(void *arg)
         // Each inputStream_getData call returns exactly
         // CODEC2_FRAME_SAMPLES * CONFIG_MIC_OVERSAMPLE raw samples
         // (one half of the double-buffered DMA transfer).  Decimate
-        // by averaging each group of CONFIG_MIC_OVERSAMPLE samples.
+        // by CONFIG_MIC_OVERSAMPLE.
         size_t outIdx = 0;
         for (size_t i = 0; i < audio.len; i++) {
             int16_t sample = audio.data[i];
 
 #if CONFIG_MIC_OVERSAMPLE > 1
-            if (!dsp_decimator(&decimator, &sample, CONFIG_MIC_OVERSAMPLE))
+            if (!dsp_lowPassDecimate(&lowPass, &sample))
                 continue;
 #endif
 
             sample = dsp_dcBlockFilter(&dcBlock, sample);
-            audio.data[outIdx++] = sample * CONFIG_MIC_GAIN;
+            audio.data[outIdx++] = s16_mulSat(sample, CONFIG_MIC_GAIN);
         }
 
         // CODEC2 encodes 160 speech samples (20 ms), into 8 bytes: here we
@@ -248,8 +263,12 @@ static void *encodeFunc(void *arg)
     audioStream_terminate(iStream);
     codec2_destroy(codec2);
 
-exit:
+exit_free:
     free(adcBuf);
+#if CONFIG_MIC_OVERSAMPLE > 1
+    dsp_lowPassTerminate(&lowPass);
+exit:
+#endif
 
     // In case thread terminates due to invalid path or stream error, detach it
     // to ensure that its memory gets freed by the OS.

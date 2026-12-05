@@ -39,6 +39,10 @@ extern "C" {
 
 #define CONFIG_M17
 
+/* Message inbox and M17 SMS. */
+#define CONFIG_MESSAGES
+#define CONFIG_M17_SMS
+
 /*
  * Settings and VFO are saved a few seconds after they change: at power off
  * the supply collapses too fast for a reliable flash write.
